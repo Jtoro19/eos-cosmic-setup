@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Burp Suite Free Edition
+Exec=env JAVA_HOME=/usr/lib/jvm/java-21-openjdk burpsuite
+Icon=/usr/share/pixmaps/burpsuite.png
+Comment=Burp Suite is an integrated platform for attacking web applications (free edition)
+Categories=Development;Security
+Terminal=false
+MimeType=application/x-extension-iml;
+StartupWMClass=burp-StartBurp

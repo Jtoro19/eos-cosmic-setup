@@ -85,6 +85,7 @@ when named with `--only`.
 | wacom | yes | Maps detected Wacom tablets to the first enabled output in `~/.config/cosmic/com.system76.CosmicComp/v1/input_devices` (cosmic-comp drops tablet events without an internal display); merges, never overwrites; `WACOM_OUTPUT`, `WACOM_FORCE=1` | Restore `input_devices.bak.<timestamp>` (details in `specs/wacom.md`) |
 | mic-agc | no | Stops browsers and Electron apps (Chrome, Brave, Firefox, Discord, Zoom, Teams, Slack...) from moving the mic volume: PipeWire `block-source-volume` rule; the COSMIC applet, pavucontrol and wpctl still set it; migrates the old `99-block-mic-agc.conf` | Delete `~/.config/pipewire/pipewire-pulse.conf.d/20-block-mic-agc.conf` and restart pipewire (details in `specs/mic-agc.md`) |
 | vesktop-mic | yes | Stops Vesktop from lowering the mic volume: PipeWire `block-source-volume` rule, `--disable-features=WebRtcAllowInputVolumeAdjustment` flag, migrates the old `10-bloquear-agc.conf`; skipped without Vesktop | Delete `~/.config/pipewire/pipewire-pulse.conf.d/10-block-agc.conf` and restart pipewire (details in `specs/vesktop-mic.md`) |
+| burpsuite | yes | Burp Suite on COSMIC: user `.desktop` override with an absolute icon path, `StartupWMClass` for the dock and `JAVA_HOME` pinned to `jre21-openjdk` (Burp exits on the default Java 27); system default JRE unchanged; skipped without Burp | `rm ~/.local/share/applications/burpsuite.desktop`, `update-desktop-database ~/.local/share/applications` (details in `specs/burpsuite.md`) |
 
 ## Not managed
 
