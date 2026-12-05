@@ -17,8 +17,8 @@ COSMIC on a no-desktop EndeavourOS install.
    `pacman -Syu --noconfirm` first, so new packages match the system.
 2. Installs the `cosmic` group from the sync database, minus members the
    reference host does not use: `cosmic-initial-setup` (a first-login wizard
-   that would override this repo's settings), `cosmic-osk` and
-   `cosmic-monitor`. Reading the group keeps new COSMIC components covered.
+   that would override this repo's settings) and `cosmic-osk`. Reading the
+   group keeps new COSMIC components covered, `cosmic-monitor` included.
 3. Installs the session base a desktop install normally brings: XWayland,
    PipeWire (pulse, alsa, jack, WirePlumber), BlueZ, NetworkManager,
    power-profiles-daemon, gnome-keyring, xdg-user-dirs, packagekit (COSMIC

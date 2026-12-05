@@ -249,7 +249,7 @@ Notes:
 
 ## Excluded packages
 
-Explicit on the host but not listed anywhere: 151 packages. "Assumed present on
+Explicit on the host but not listed anywhere: 152 packages. "Assumed present on
 EndeavourOS" means a fresh EndeavourOS + COSMIC install already ships it, so
 listing it would add nothing and risk conflicts.
 
@@ -276,6 +276,7 @@ listing it would add nothing and risk conflicts.
 | cosmic-greeter | COSMIC session package (assumed present on EndeavourOS COSMIC) |
 | cosmic-idle | COSMIC session package (assumed present on EndeavourOS COSMIC) |
 | cosmic-launcher | COSMIC session package (assumed present on EndeavourOS COSMIC) |
+| cosmic-monitor | COSMIC session package (installed by the `desktop` module) |
 | cosmic-notifications | COSMIC session package (assumed present on EndeavourOS COSMIC) |
 | cosmic-osd | COSMIC session package (assumed present on EndeavourOS COSMIC) |
 | cosmic-panel | COSMIC session package (assumed present on EndeavourOS COSMIC) |
@@ -409,8 +410,8 @@ listing it would add nothing and risk conflicts.
 
 ## Accounting
 
-108 explicit packages in lists + 1 (`ollama-rocm`, handled in code) + 151
-excluded = 260 = `pacman -Qqe`. The per-list numbers can be recomputed with:
+108 explicit packages in lists + 1 (`ollama-rocm`, handled in code) + 152
+excluded = 261 = `pacman -Qqe`. The per-list numbers can be recomputed with:
 
 ```
 for f in files/packages/*; do echo "$f $(rg -vc '^(#|$)' "$f")"; done

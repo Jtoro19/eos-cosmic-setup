@@ -11,9 +11,9 @@ MODULE_OPTIN=0
 MODULE_DEPS="pacman-conf"
 
 # Members of the cosmic group that the reference host does not use:
-# a first-login wizard (would override this repo's settings), the on-screen
-# keyboard and the system monitor.
-_DESKTOP_SKIP=(cosmic-initial-setup cosmic-osk cosmic-monitor)
+# a first-login wizard (would override this repo's settings) and the on-screen
+# keyboard.
+_DESKTOP_SKIP=(cosmic-initial-setup cosmic-osk)
 
 # Session base an EndeavourOS desktop install normally brings. A no-desktop
 # install may lack these; packagekit is what COSMIC Store installs through.
