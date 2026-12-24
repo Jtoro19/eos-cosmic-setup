@@ -67,7 +67,10 @@ Four deviations from a pure copy:
   current wallpaper. Shipping them on every run would reset the color Aura
   picked (seen on the laptop after changing the wallpaper) and keep the dry-run
   from ever reaching "Nothing to change". A new machine still starts with the
-  purple accent and dark mode; from then on Aura owns them.
+  purple accent and dark mode; from then on Aura owns them. The components
+  that hold a copy of the accent (every `CosmicTheme.{Dark,Light}/v2` file with
+  a `focus` value, plus `accent_text`) are seed-only as well: `aura-theme-sync`
+  (module aura) rewrites them.
 
 ### Explicitly excluded
 

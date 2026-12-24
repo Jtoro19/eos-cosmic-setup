@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# aura-theme-sync: make the whole COSMIC theme follow the accent Aura writes.
+#
+# Aura only rewrites the accent and accent_button keys. Every other component
+# keeps its own copy of the accent (focus, selected_text, accent_text), so the
+# login screen and focus rings stay in the old color. Run by the
+# aura-theme-sync units at login and whenever the accent changes.
+set -u
+export LC_ALL=C
+shopt -s nullglob
+
+cosmic="${XDG_CONFIG_HOME:-$HOME/.config}/cosmic"
+state_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/aura"
+
+theme_dir() { printf '%s/com.system76.CosmicTheme.%s/v2\n' "$cosmic" "$1"; }
+
+# base_of <file>: first `base` color of a key file as RRGGBB.
+base_of() {
+  [[ -f "$1" ]] || return 0
+  awk 'match($0, /^ *base: "#[0-9A-Fa-f]+"/) {
+    sub(/^[^#]*#/, ""); print toupper(substr($0, 1, 6)); exit }' "$1"
+}
+
+# put <file> <content>: atomic replace, only when different. cosmic-config
+# ignores names that start with .atomicwrite.
+put() {
+  local file="$1" content="$2" tmp
+  [[ "$(<"$file")" == "$content" ]] && return 0
+  tmp="${file%/*}/.atomicwrite-aura-$$"
+  printf '%s\n' "$content" >"$tmp" && mv -f -- "$tmp" "$file"
+}
+
+# readable <accent> <surface> <Dark|Light>: the accent, moved toward white
+# (dark theme) or black (light theme) until it has 4:1 contrast. This is the
+# threshold cosmic-theme uses to decide that accent_text is needed.
+readable() {
+  awk -v a="$1" -v s="$2" -v mode="$3" '
+    function ch(h, i) { return (index(D, substr(h, i, 1)) - 1) * 16 + index(D, substr(h, i + 1, 1)) - 1 }
+    function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ^ 2.4 }
+    function lum(r, g, b) { return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) }
+    BEGIN {
+      D = "0123456789ABCDEF"
+      ls = lum(ch(s, 1), ch(s, 3), ch(s, 5))
+      to = mode == "Dark" ? 255 : 0
+      for (m = 0; m <= 20; m++) {
+        r = int(ch(a, 1) + (to - ch(a, 1)) * m / 20 + 0.5)
+        g = int(ch(a, 3) + (to - ch(a, 3)) * m / 20 + 0.5)
+        b = int(ch(a, 5) + (to - ch(a, 5)) * m / 20 + 0.5)
+        l = lum(r, g, b)
+        c = l > ls ? (l + 0.05) / (ls + 0.05) : (ls + 0.05) / (l + 0.05)
+        if (c >= 4) break
+      }
+      printf "%02X%02X%02X\n", r, g, b
+    }'
+}
+
+# darker <RRGGBB> <RRGGBB>: the one with the lower channel sum.
+darker() {
+  if ((16#${1:0:2} + 16#${1:2:2} + 16#${1:4:2} <= 16#${2:0:2} + 16#${2:2:2} + 16#${2:4:2})); then
+    printf '%s\n' "$1"
+  else
+    printf '%s\n' "$2"
+  fi
+}
+
+# compositor_id: PID and start time of this user's cosmic-comp, or nothing.
+compositor_id() {
+  local pid stat
+  if [[ -n "${THEME_SYNC_COMPOSITOR+x}" ]]; then
+    printf '%s\n' "$THEME_SYNC_COMPOSITOR"
+    return 0
+  fi
+  pid="$(pgrep -u "$(id -u)" -o -x cosmic-comp)" || return 0
+  read -r stat 2>/dev/null <"/proc/$pid/stat" || return 0
+  read -ra stat <<<"${stat##*) }"
+  printf '%s-%s\n' "$pid" "${stat[19]}"
+}
+
+# marker_for <variant>: `disabled` value link_button must have, or nothing.
+#
+# cosmic-comp 1.12.0 compares a new theme with the one it loaded when the
+# session started, not with the current one. Going back to exactly that theme
+# is ignored and the window outline keeps the previous color. Giving the theme
+# an invisible difference from the start-up one, for the whole life of the
+# compositor, makes every change count. link_button is fully transparent, so
+# an alpha of 1/255 in `disabled` cannot be seen. Fixed upstream after 1.12.0;
+# this function can go once that release is out.
+marker_for() {
+  local id file="$state_dir/theme-marker-$1" saved_id="" value="" now
+  id="$(compositor_id)"
+  [[ -n "$id" ]] || return 0
+  [[ -f "$file" ]] && read -r saved_id value <"$file"
+  if [[ "$saved_id" != "$id" ]]; then
+    now="$(grep -oE ' disabled: "#0000000[01]"' "$(theme_dir "$1")/link_button" 2>/dev/null)" || return 0
+    if [[ "$now" == *'#00000000"' ]]; then value='#00000001'; else value='#00000000'; fi
+    mkdir -p -- "$state_dir"
+    printf '%s %s\n' "$id" "$value" >"$file"
+  fi
+  printf '%s\n' "$value"
+}
+
+sync_variant() {
+  local variant="$1" dir accent surface bg text marker f name new
+  dir="$(theme_dir "$variant")"
+  accent="$(base_of "$dir/accent")"
+  surface="$(base_of "$dir/primary")"
+  [[ ${#accent} == 6 && ${#surface} == 6 ]] || return 0
+  bg="$(base_of "$dir/background")"
+  if [[ "$variant" == Light && ${#bg} == 6 ]]; then
+    surface="$(darker "$surface" "$bg")"
+  fi
+  text="$(readable "$accent" "$surface" "$variant")"
+  marker="$(marker_for "$variant")"
+
+  for f in "$dir"/*; do
+    name="${f##*/}"
+    [[ "$name" == accent || "$name" == accent_button ]] && continue
+    grep -qE '^ *focus: "#' "$f" || continue
+    new="$(awk -v a="$accent" -v t="$text" -v name="$name" -v marker="$marker" '
+      function half(h,   i, o) {
+        for (i = 1; i < 6; i += 2)
+          o = o sprintf("%02X", int(((index(D, substr(h, i, 1)) - 1) * 16 + index(D, substr(h, i + 1, 1)) ) / 2)) # rounded up
+        return o
+      }
+      function color(c) { sub(/"#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]/, "\"#" c) }
+      BEGIN { D = "0123456789ABCDEF" }
+      /^ *(focus|selected_text): / { color(a) }
+      name == "link_button" || name == "text_button" {
+        if ($1 == "on:" || $1 == "divider:") color(t)
+        if ($1 == "on_disabled:") color(name == "link_button" ? half(t) : t)
+      }
+      name == "link_button" && marker != "" && $1 == "disabled:" { sub(/"#[^"]*"/, "\"" marker "\"") }
+      { print }' "$f")"
+    [[ -n "$new" ]] && put "$f" "$new"
+  done
+
+  if [[ -f "$dir/accent_text" ]]; then
+    if [[ "$text" == "$accent" ]]; then
+      put "$dir/accent_text" 'None'
+    else
+      put "$dir/accent_text" "Some(\"#${text}FF\")"
+    fi
+  fi
+}
+
+accents() { printf '%s %s\n' "$(base_of "$(theme_dir Dark)/accent")" "$(base_of "$(theme_dir Light)/accent")"; }
+
+# Aura writes several files; repeat until the accent stops changing, because
+# the path unit does not see changes made while this runs.
+sleep "${THEME_SYNC_DEBOUNCE:-0.2}"
+for _ in {1..20}; do
+  before="$(accents)"
+  sync_variant Dark
+  sync_variant Light
+  [[ "$(accents)" == "$before" ]] && break
+done
+exit 0

@@ -143,6 +143,16 @@ module_apply() {
   )
   local -a files=()
 
+  # The components that hold a copy of the accent belong to aura-theme-sync
+  # (module aura) once they exist.
+  while IFS= read -r f; do
+    seed_only+=("${f#"$src"/}")
+  done < <(grep -lE '^ *focus: "#' "$src"/com.system76.CosmicTheme.{Dark,Light}/v2/*)
+  seed_only+=(
+    "com.system76.CosmicTheme.Dark/v2/accent_text"
+    "com.system76.CosmicTheme.Light/v2/accent_text"
+  )
+
   # Papirus-Dark (CosmicTk icon_theme) needs this package.
   ensure_packages papirus-icon-theme
 

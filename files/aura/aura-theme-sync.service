@@ -1,0 +1,12 @@
+[Unit]
+Description=Make the whole COSMIC theme follow the Aura accent color
+After=graphical-session.target
+# Quick wallpaper changes must not trip the start limit and stop the path unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aura-theme-sync
+
+[Install]
+WantedBy=graphical-session.target

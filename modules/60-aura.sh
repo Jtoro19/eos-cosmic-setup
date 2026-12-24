@@ -174,24 +174,44 @@ _aura_guard_autostart() {
 module_apply() {
   local src="$REPO_ROOT/files/aura"
   local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  local unit="$unit_dir/aura-restore.service"
-  local script="$HOME/.local/bin/aura-restore"
-  local changed=0
+  local bin="$HOME/.local/bin"
+  local units=0 restore=0 sync=0 f
 
+  # procps-ng and systemd are part of the base system.
   ensure_packages mpv ffmpeg jq curl
 
   _aura_install || return 1
 
-  # Restore script and its user unit.
-  cmp -s -- "$src/aura-restore" "$script" || changed=1
-  cmp -s -- "$src/aura-restore.service" "$unit" || changed=1
-  install_file "$src/aura-restore" "$script" 0755
-  install_file "$src/aura-restore.service" "$unit" 0644
-  if ((changed)); then
+  # What changes, decided before installing so dry-run reports the same.
+  cmp -s -- "$src/aura-restore" "$bin/aura-restore" || restore=1
+  cmp -s -- "$src/aura-restore.service" "$unit_dir/aura-restore.service" || restore=1
+  cmp -s -- "$src/aura-theme-sync" "$bin/aura-theme-sync" || sync=1
+  for f in aura-restore.service aura-theme-sync.service aura-theme-sync.path; do
+    cmp -s -- "$src/$f" "$unit_dir/$f" || units=1
+  done
+
+  install_file "$src/aura-restore" "$bin/aura-restore" 0755
+  install_file "$src/aura-theme-sync" "$bin/aura-theme-sync" 0755
+  for f in aura-restore.service aura-theme-sync.service aura-theme-sync.path; do
+    install_file "$src/$f" "$unit_dir/$f" 0644
+  done
+  if ((units)); then
     run systemctl --user daemon-reload
   fi
-  # Enabling starts the unit; it exits at once when a wallpaper is already running.
+
+  # The supervisor is long-lived: a changed script needs a restart. It adopts a
+  # wallpaper that Aura started.
+  if ((restore)) && user_unit_enabled aura-restore.service &&
+    systemctl --user is-active --quiet graphical-session.target 2>/dev/null; then
+    run systemctl --user restart aura-restore.service
+  fi
   ensure_user_unit_enabled aura-restore.service
+  if ((sync)) && user_unit_enabled aura-theme-sync.service; then
+    run systemctl --user start aura-theme-sync.service
+  fi
+  ensure_user_unit_enabled aura-theme-sync.service
+  ensure_user_unit_enabled aura-theme-sync.path
+  ensure_user_unit_not_failed aura-theme-sync.path
 
   _aura_legacy_cleanup
   _aura_guard_autostart

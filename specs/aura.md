@@ -35,6 +35,8 @@ Captured data in this repository (`files/aura/`):
 
 - `aura-restore`: bash script installed to `~/.local/bin/aura-restore`.
 - `aura-restore.service`: systemd user unit.
+- `aura-theme-sync`, `aura-theme-sync.service` and `aura-theme-sync.path`:
+  theme sync script and its user units.
 
 The wallpapers (`~/Pictures/Wallpapers/Aura/*.mp4`) are user data and are not
 part of this repository; the module never touches `~/Pictures/Wallpapers`.
@@ -71,29 +73,45 @@ part of this repository; the module never touches `~/Pictures/Wallpapers`.
 
 ## How the restore works
 
-`aura-restore` (run by the unit at login):
+`aura-restore` runs for the whole session as `aura-restore.service`:
 
-1. Exits 0 when an `mpvpaper` process of this user is already running (Aura or
-   an earlier start owns the wallpaper; two are never started).
-2. Reads `.current` from the Aura config (a missing config, a missing `jq` or
-   invalid JSON is tolerated). When it is empty or not a regular file, it falls
-   back to the first regular file in `~/Pictures/Wallpapers/Aura` with
-   extension mp4, mkv, webm, mov, gif, png, jpg, jpeg or webp, sorted by name
-   in the C locale (uppercase before lowercase). With nothing to show it logs
-   to stderr and exits 0.
-3. Finds `mpvpaper` (prefers `~/.local/bin/mpvpaper`, then `PATH`).
-4. Waits up to 15 s for the Wayland socket (`$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`,
-   or the first `wayland-N` socket when the variable is unset in the systemd
-   environment). On timeout it exits 1 so the unit retries (`RestartSec=3`).
-5. Re-checks that no `mpvpaper` started meanwhile, creates
-   `$XDG_RUNTIME_DIR/aura`, removes a stale `mpv_all.sock` and `exec`s
-   `mpvpaper -l background -p -o "<same flags Aura uses>" "<.output or *>" "<wallpaper>"`,
-   so systemd supervises mpvpaper directly.
+1. Waits up to 15 s for the Wayland socket (exit 1 on timeout, so the unit
+   retries) and adopts a player that is already running. Otherwise it starts
+   one with `.current`, or with the first media file by name (C locale) in
+   `~/Pictures/Wallpapers/Aura`. Options (`scaling`, `mute`, `volume`, `hwdec`)
+   and socket names match Aura v1.5.0, so Aura can keep controlling the player.
+2. Watches the outputs: `udevadm monitor` for DRM events plus a look at
+   `/sys/class/drm` every 3 s. After a change it waits 2 s and for a connected
+   output, then replaces the player. This is needed because mpvpaper survives
+   when its output is destroyed (monitor switched to another input) but never
+   draws on the new one, and Aura does not restart it.
+3. Stops players with SIGTERM and, after 1.5 s, SIGKILL: a leftover player
+   must not end up next to a new one. Duplicates seen on two looks in a row are
+   reduced to the newest.
+   Zombies are ignored: a resident Aura may not reap its dead player.
+4. Respects `aura stop`: with no player on two quiet looks in a row, later
+   output changes do not start one.
+5. Ends when the compositor socket disappears.
 
-If Aura later replaces the wallpaper by stopping the unit's `mpvpaper` with a
-signal (not verified here), SIGTERM counts as a clean stop for `Restart=on-failure`, so the unit
-does not fight Aura. A SIGKILL or crash makes the unit restart and bring back
-the wallpaper from the config.
+With `.output` set to `*` there is one player for all outputs; otherwise one
+per connected output with `.wallpapers[output]`, falling back to
+`.wallpapers["*"]` and `.current`.
+
+## How the theme follows the wallpaper
+
+Aura writes only the `accent` and `accent_button` keys. All other components
+keep a copy of the old accent, which is why the login screen stayed purple.
+`aura-theme-sync` (path unit on both `accent` keys, and once at login) copies
+the accent to `focus` and `selected_text` everywhere and derives `accent_text`
+(lighter or darker until it has 4:1 contrast, `None` when not needed). The
+login screen reads these files each time it starts.
+
+It also works around cosmic-comp 1.12.0, which compares a new theme with the
+one loaded at session start: returning to exactly that theme is ignored and the
+window outline keeps the previous color. Once per compositor the script flips
+the invisible `link_button` `disabled` value between `#00000000` and
+`#00000001`, so no later theme equals the first one. Upstream fixed this after
+1.12.0; drop `marker_for` when that release is out.
 
 ## Why systemd and not a .desktop autostart
 
@@ -133,17 +151,15 @@ the config is only edited when `.autostart` is not `false`. A second run
 reports "Nothing to change".
 
 On the reference machine (mpvpaper already running from the old autostart):
-`ensure_user_unit_enabled` runs `systemctl --user daemon-reload` and
-`systemctl --user enable --now aura-restore.service`. The unit starts, sees the
-running `mpvpaper`, exits 0 and ends up inactive (dead) but enabled. The
-running wallpaper is not stopped or restarted. At the next login nothing is
-running, so the unit starts mpvpaper itself.
+the unit starts, adopts the running `mpvpaper` and stays active. The running
+wallpaper is not restarted.
 
 ## Revert
 
 ```bash
-systemctl --user disable --now aura-restore.service
-rm ~/.config/systemd/user/aura-restore.service ~/.local/bin/aura-restore
+systemctl --user disable --now aura-restore.service aura-theme-sync.path aura-theme-sync.service
+rm ~/.config/systemd/user/aura-restore.service ~/.config/systemd/user/aura-theme-sync.{service,path}
+rm ~/.local/bin/aura-restore ~/.local/bin/aura-theme-sync
 systemctl --user daemon-reload
 # Restore the old start mechanism from the backups (timestamps vary):
 cp ~/.config/autostart/aura.desktop.bak.<timestamp> ~/.config/autostart/aura.desktop
@@ -162,9 +178,9 @@ The wallpapers are never touched.
 - `./install.sh --only aura --dry-run` on a configured machine prints
   "Nothing to change".
 - `systemctl --user is-enabled aura-restore.service` prints `enabled` and
-  `systemctl --user status aura-restore` shows no errors (after a login it is
-  active and runs mpvpaper; if Aura had already started a wallpaper it is
-  inactive with exit 0).
+  `systemctl --user status aura-restore` shows it active.
+- Switch the monitor to another input and back: one wallpaper is playing again
+  within about 10 s (`journalctl --user -u aura-restore` says why).
 - Apply a different wallpaper with `aura apply <file>`, log out and in: it
   comes back.
 - Rename the current file, log out and in: the first file by name in

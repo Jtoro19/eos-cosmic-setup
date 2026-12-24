@@ -1,37 +1,49 @@
 #!/usr/bin/env bash
-# aura-restore: start the last Aura animated wallpaper (mpvpaper) at login.
+# aura-restore: start the last Aura animated wallpaper (mpvpaper) at login and
+# keep exactly one player per target while the session lasts.
 #
-# Reads "current" from the Aura config and falls back to the first wallpaper
-# in the Aura wallpaper directory. Never fails the session when there is
-# nothing to show. Run by the aura-restore.service user unit.
+# mpvpaper survives when its output is destroyed (monitor switched to another
+# input, cable unplugged) but never draws on the output that comes back, and
+# Aura does not restart it. This script does: it watches the DRM connectors
+# and replaces the player after every output change. Run by the
+# aura-restore.service user unit.
 set -u
 
 # Deterministic glob ordering for the fallback choice.
 export LC_ALL=C
+shopt -s nullglob
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}/aura/config.json"
 wall_dir="$HOME/Pictures/Wallpapers/Aura"
 runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 uid="$(id -u)"
 
+# Overridable for the tests.
+player_name="${AURA_PLAYER_NAME:-mpvpaper}"
+player_bin="${AURA_PLAYER_BIN:-}"
+app_name="${AURA_APP_NAME:-aura}"
+drm_dir="${AURA_DRM_DIR:-/sys/class/drm}"
+tick="${AURA_TICK:-3}"
+settle="${AURA_SETTLE:-2}"
+kill_wait="${AURA_KILL_WAIT:-1.5}"
+event_cmd="${AURA_EVENT_CMD:-exec stdbuf -oL udevadm monitor --udev --subsystem-match=drm}"
+
 log() { printf 'aura-restore: %s\n' "$*" >&2; }
 
-# cfg <jq-filter> <default>: read a value from the Aura config, tolerating a
-# missing config, a missing jq or invalid JSON.
+# cfg <jq-filter> <default> [jq-args...]: read a value from the Aura config,
+# tolerating a missing config, a missing jq or invalid JSON.
 cfg() {
-  local val=""
+  local filter="$1" default="$2" val=""
+  shift 2
   if [[ -f "$config" ]] && command -v jq >/dev/null 2>&1; then
-    val="$(jq -r "$1" "$config" 2>/dev/null)" || val=""
+    val="$(jq -r "$@" "$filter" "$config" 2>/dev/null)" || val=""
   fi
-  printf '%s\n' "${val:-$2}"
+  printf '%s\n' "${val:-$default}"
 }
-
-is_running() { pgrep -u "$uid" -x mpvpaper >/dev/null 2>&1; }
 
 # first_wallpaper: first regular media file in wall_dir, sorted by name.
 first_wallpaper() {
   local f ext
-  shopt -s nullglob
   for f in "$wall_dir"/*; do
     [[ -f "$f" ]] || continue
     ext="${f##*.}"
@@ -55,36 +67,161 @@ wayland_ready() {
     return
   fi
   for s in "$runtime"/wayland-*; do
-    [[ -e "$s" && "$s" != *.lock ]] && return 0
+    [[ "$s" != *.lock ]] && return 0
   done
   return 1
 }
 
-# Aura or an earlier start already owns the wallpaper: never run two.
-if is_running; then
-  exit 0
-fi
+# read_outputs: set signature ("DP-1:enabled ...") and connected (names).
+read_outputs() {
+  local d name status enabled
+  signature=""
+  connected=()
+  for d in "$drm_dir"/card*-*; do
+    status="" enabled=""
+    read -r status 2>/dev/null <"$d/status"
+    [[ "$status" == connected ]] || continue
+    read -r enabled 2>/dev/null <"$d/enabled"
+    name="${d##*/}"
+    name="${name#card*-}"
+    connected+=("$name")
+    signature+="$name:$enabled "
+  done
+}
 
-wall="$(cfg '.current // empty' '')"
-if [[ -z "$wall" || ! -f "$wall" ]]; then
-  if ! wall="$(first_wallpaper)"; then
-    log "no wallpaper to restore (current is unset or missing and $wall_dir has no media files)"
-    exit 0
+# find_players [pgrep-option]: PIDs of this user's players. Zombies do not
+# count: a resident Aura may not reap a dead player for a long time.
+find_players() { pgrep -u "$uid" -r D,R,S,T,t "$@" -x "$player_name"; }
+
+# read_players: set players.
+read_players() { mapfile -t players < <(find_players); }
+
+# running <pid>: the process exists and is not a zombie.
+running() {
+  local stat
+  read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
+  [[ "${stat##*) }" != [ZX]* ]]
+}
+
+# target_of <pid>: the output argument, second to last on the command line.
+target_of() {
+  local -a args=()
+  mapfile -d '' -t args 2>/dev/null <"/proc/$1/cmdline"
+  ((${#args[@]} >= 2)) && printf '%s\n' "${args[-2]}"
+}
+
+# stop_players <pid...>: TERM, then KILL for a player that hangs without an
+# output. CONT first in line: Aura pauses players with SIGSTOP.
+stop_players() {
+  local pid i
+  local -a left=("$@") alive=()
+  ((${#left[@]})) || return 0
+  kill -TERM "${left[@]}" 2>/dev/null
+  kill -CONT "${left[@]}" 2>/dev/null
+  for ((i = 0; i < 10; i++)); do
+    alive=()
+    for pid in "${left[@]}"; do
+      running "$pid" && alive+=("$pid")
+    done
+    ((${#alive[@]})) || return 0
+    left=("${alive[@]}")
+    sleep "$kill_step"
+  done
+  kill -KILL "${left[@]}" 2>/dev/null
+}
+
+# start_player <output> <wallpaper>: same options as Aura's build_mpv_options.
+start_player() {
+  local out="$1" wall="$2" opts sock volume
+  sock="${out//[^[:alnum:]_-]/}"
+  sock="$runtime/aura/mpv_${sock:-all}.sock"
+  volume="$(cfg '.volume // 100' 100)"
+  opts="loop-file=inf --image-display-duration=inf --hwdec=$(cfg '.hwdec // "auto-safe"' auto-safe) --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2 --background-color=#000000"
+  if [[ "$(cfg '.mute != false' true)" == true || "$volume" == 0 ]]; then
+    opts+=" --no-audio"
+  else
+    opts+=" --volume=$volume"
   fi
-  log "current wallpaper missing, falling back to $wall"
-fi
+  # shellcheck disable=SC2016  # $o is a jq variable
+  case "$(cfg '.scaling[$o] // "fit"' fit --arg o "$out")" in
+    fill) opts+=" --panscan=1.0" ;;
+    stretch) opts+=" --no-keepaspect" ;;
+    *) ;;
+  esac
+  mkdir -p -- "$runtime/aura"
+  rm -f -- "$sock"
+  # Discard the output: mpv prints a status line per frame.
+  "$player_bin" -l background -p -o "$opts --input-ipc-server=$sock" "$out" "$wall" \
+    </dev/null >/dev/null 2>&1 &
+}
 
-mpvpaper="$HOME/.local/bin/mpvpaper"
-if [[ ! -x "$mpvpaper" ]]; then
-  mpvpaper="$(command -v mpvpaper || true)"
+# start_players: one player for all outputs, or one per connected output when
+# the wallpapers were chosen per output.
+start_players() {
+  local current wall out
+  current="$(cfg '.current // empty' '')"
+  if [[ ! -f "$current" ]] && ! current="$(first_wallpaper)"; then
+    log "no wallpaper to show (current is unset or missing and $wall_dir has no media files)"
+    return 0
+  fi
+  if [[ "$mode" == "*" ]] || ((${#connected[@]} == 0)); then
+    start_player "*" "$current"
+    return 0
+  fi
+  for out in "${connected[@]}"; do
+    # shellcheck disable=SC2016  # $o is a jq variable
+    wall="$(cfg '.wallpapers[$o] // .wallpapers["*"] // empty' "$current" --arg o "$out")"
+    [[ -f "$wall" ]] || wall="$current"
+    start_player "$out" "$wall"
+  done
+}
+
+restart_players() {
+  read_players
+  log "outputs changed (${signature% }), restarting the wallpaper"
+  stop_players "${players[@]}"
+  # Aura v1.5.0 deletes the IPC socket when it reaps a dead player (checked
+  # every second); start after that, so it does not delete the new one.
+  if pgrep -u "$uid" -x "$app_name" >/dev/null; then
+    sleep "$kill_wait"
+  fi
+  start_players
+}
+
+# find_duplicates: set dups (players to stop); the newest player wins.
+find_duplicates() {
+  local newest pid t
+  local -A seen=()
+  dups=()
+  newest="$(find_players -n)" || return 0
+  t="$(target_of "$newest")"
+  [[ -n "$t" ]] || return 0
+  if [[ "$t" == "*" ]]; then mode="*"; else mode="per-output"; fi
+  ((${#players[@]} > 1)) || return 0
+  seen["$t"]=1
+  for pid in "${players[@]}"; do
+    [[ "$pid" == "$newest" ]] && continue
+    t="$(target_of "$pid")"
+    [[ -n "$t" ]] || continue
+    if [[ "$mode" == "*" || "$t" == "*" || -n "${seen[$t]:-}" ]]; then
+      dups+=("$pid")
+    fi
+    seen["$t"]=1
+  done
+}
+
+if [[ -z "$player_bin" ]]; then
+  player_bin="$HOME/.local/bin/mpvpaper"
+  [[ -x "$player_bin" ]] || player_bin="$(command -v mpvpaper || true)"
 fi
-if [[ -z "$mpvpaper" ]]; then
+if [[ -z "$player_bin" ]]; then
   log "mpvpaper not found"
   exit 0
 fi
+kill_step="$(awk -v t="$kill_wait" 'BEGIN { print t / 10 }')"
 
 # Wait up to 15 s for the compositor.
-for _ in $(seq 1 30); do
+for _ in {1..30}; do
   wayland_ready && break
   sleep 0.5
 done
@@ -93,13 +230,61 @@ if ! wayland_ready; then
   exit 1
 fi
 
-# Someone may have started a wallpaper while we waited.
-if is_running; then
-  exit 0
-fi
+mode="*"
+[[ "$(cfg '.output // "*"' '*')" == "*" ]] || mode="per-output"
+read_outputs
+last="$signature"
+read_players
+# Aura or an earlier start may already own the wallpaper: never run two.
+((${#players[@]})) || start_players
 
-output="$(cfg '.output // "*"' '*')"
-mkdir -p -- "$runtime/aura"
-rm -f -- "$runtime/aura/mpv_all.sock"
+wanted=1 dirty=0 absent=0 last_dups="" changed_at=0
+exec 3< <(eval "$event_cmd" 2>/dev/null)
+events=1
 
-exec "$mpvpaper" -l background -p -o "loop-file=inf --image-display-duration=inf --hwdec=auto-safe --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2 --background-color=#000000 --no-audio --input-ipc-server=$runtime/aura/mpv_all.sock" "$output" "$wall"
+while wayland_ready; do
+  event=0
+  if ((events)); then
+    if IFS= read -r -t "$tick" line <&3; then
+      [[ "$line" == UDEV*"(drm)"* ]] || continue
+      event=1
+    elif (($? <= 128)); then
+      events=0 # no udevadm: polling the connectors is enough
+      exec 3<&-
+    fi
+  else
+    sleep "$tick"
+  fi
+
+  read_outputs
+  if ((event)) || [[ "$signature" != "$last" ]]; then
+    last="$signature"
+    dirty=1
+    changed_at="$EPOCHREALTIME"
+  fi
+
+  if ((dirty)); then
+    ((${#connected[@]})) || continue
+    # Let the compositor finish; a burst of events causes one restart.
+    awk -v a="$changed_at" -v b="$EPOCHREALTIME" -v s="$settle" 'BEGIN { exit !(b - a >= s) }' || continue
+    dirty=0 absent=0 last_dups=""
+    ((wanted)) && restart_players
+    continue
+  fi
+
+  read_players
+  if ((${#players[@]} == 0)); then
+    # Two quiet ticks without a player: stopped on purpose (aura stop).
+    ((++absent >= 2)) && wanted=0
+    continue
+  fi
+  wanted=1 absent=0
+  find_duplicates
+  # Aura overlaps players for a moment when it switches: act on the second look.
+  if ((${#dups[@]})) && [[ "${dups[*]}" == "$last_dups" ]]; then
+    log "stopping duplicate players: ${dups[*]}"
+    stop_players "${dups[@]}"
+  fi
+  last_dups="${dups[*]}"
+done
+exit 0
