@@ -55,6 +55,20 @@ finished the implementation inline.
 - `7f57aed` fix(kitty): keep the accent watcher alive on quick wallpaper changes
 - `1ea7670` fix(mic-agc): block every app except volume controls
 - `c2d6537` fix(desktop): always install cosmic-monitor
+- `094b16b` test(aura): check both surviving players and the option syntax
+- `659727e` fix(aura): send player errors to the journal
+- `17d6f34` fix(aura): address review follow-ups
+- `ec4878f` fix(aura): bring back a player that crashes or fails to start
+
+## Native review
+
+- Base `4341a39`: one CRITICAL finding (a crashed player was taken for a manual
+  stop), corrected in `ec4878f`, then approved.
+- Each follow-up commit was reviewed on its own and approved. The last one had
+  no findings.
+- While checking the correction, two more causes of a missing wallpaper were
+  found on the host: `mpvpaper -d` queries from Aura counted as a player, and
+  player errors were discarded.
 
 ## Next step
 
