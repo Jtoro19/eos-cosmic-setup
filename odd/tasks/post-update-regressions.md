@@ -45,3 +45,17 @@ finished the implementation inline.
   `wpctl` show each other's changes.
 - Not applied on the host: desktop (would run a full upgrade) and
   cosmic-settings (would overwrite settings changed since).
+- Real mpvpaper with a simulated DRM event: the old player is replaced and the
+  new one plays. This found a zombie left by Aura being counted as a player;
+  fixed, with a regression test.
+
+## Commits
+
+- `4abbb90` fix(aura): survive monitor input switches and color the whole theme
+- `7f57aed` fix(kitty): keep the accent watcher alive on quick wallpaper changes
+- `1ea7670` fix(mic-agc): block every app except volume controls
+- `c2d6537` fix(desktop): always install cosmic-monitor
+
+## Next step
+
+The user switches the monitor input and back, and checks the login screen color.
