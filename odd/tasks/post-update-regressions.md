@@ -28,7 +28,7 @@ Fix what broke on the reference host after the December 2026 updates
 - [x] T2 aura: keep the whole theme in sync with the accent, work around cosmic-comp
 - [x] T3 mic-agc: block every PulseAudio client except volume controls
 - [x] T4 desktop: guarantee cosmic-monitor, fix README
-- [ ] T5 apply on the host and verify (pending: real monitor input switch, login screen)
+- [x] T5 apply on the host and verify (the user confirmed the monitor input switch, login screen and microphone)
 
 Route: tests were delegated; the writer was stopped by the user, so the parent
 finished the implementation inline.
@@ -72,4 +72,5 @@ finished the implementation inline.
 
 ## Next step
 
-The user switches the monitor input and back, and checks the login screen color.
+None. When cosmic-comp ships the theme fix, remove `marker_for` from
+`aura-theme-sync`.
