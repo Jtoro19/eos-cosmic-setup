@@ -17,6 +17,7 @@ _DESKTOP_SKIP=(cosmic-initial-setup cosmic-osk)
 
 # Session base an EndeavourOS desktop install normally brings. A no-desktop
 # install may lack these; packagekit is what COSMIC Store installs through.
+# cosmic-monitor is named so it is installed even if the group cannot be read.
 _DESKTOP_BASE=(
   xorg-xwayland
   pipewire pipewire-pulse pipewire-alsa pipewire-jack wireplumber
@@ -26,6 +27,7 @@ _DESKTOP_BASE=(
   gnome-keyring
   xdg-user-dirs
   packagekit
+  cosmic-monitor
   cups avahi
   firewalld
 )

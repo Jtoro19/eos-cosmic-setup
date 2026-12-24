@@ -22,7 +22,8 @@ COSMIC on a no-desktop EndeavourOS install.
 3. Installs the session base a desktop install normally brings: XWayland,
    PipeWire (pulse, alsa, jack, WirePlumber), BlueZ, NetworkManager,
    power-profiles-daemon, gnome-keyring, xdg-user-dirs, packagekit (COSMIC
-   Store installs through it), cups, avahi, firewalld.
+   Store installs through it), cups, avahi, firewalld. `cosmic-monitor` is
+   named here too, so it is installed even if the group cannot be read.
 4. Disables other display managers if enabled (gdm, lightdm, sddm, lxdm, ly)
    and the live ISO's `pacman-init`, then enables `cosmic-greeter`.
 5. Sets `graphical.target` as the default boot target.
