@@ -91,6 +91,8 @@ start_sup
 check_cond "starts the last wallpaper" wait_for starts_are 1
 check_cond "wildcard target, socket and scaling" last_has "--panscan=1.0 --input-ipc-server=$WORK/run/aura/mpv_all.sock * $HOME/Videos/a.mp4"
 check_cond "muted config disables audio" last_has "--no-audio"
+no_hash() { ! grep -q "#" "$WORK/log"; }
+check_cond "no option uses #, which mpv reads as a comment" no_hash
 
 # Monitor input switched away: no output, nothing to restart yet.
 output DP-1 disconnected disabled
@@ -237,9 +239,10 @@ newer=$!
 sleep 0.05
 "$WORK/bin/$PLAYER" -o x DP-3 "$HOME/Videos/a.mp4" &
 newest=$!
-sleep 0.5
+sleep 0.5 # let the supervisor see four players, or the count passes too early
 check_cond "per-output duplicates leave one player each" wait_for players_are 2
-check_cond "the newer player of each output is kept" kill -0 "$newer" "$newest"
+check_cond "the newer DP-1 player is kept" kill -0 "$newer"
+check_cond "the newer DP-3 player is kept" kill -0 "$newest"
 stop_all
 
 # The compositor is gone: the supervisor ends instead of lingering.

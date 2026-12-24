@@ -148,8 +148,8 @@ stop_players() {
 }
 
 # start_player <output> <wallpaper>: same options as Aura's build_mpv_options,
-# without --background-color=#000000: mpv reads # as a comment and rejects it,
-# and black is its default.
+# without --background-color=#000000: mpv reads # as a comment and rejects the
+# option, so it never had an effect.
 start_player() {
   local out="$1" wall="$2" opts sock volume
   sock="${out//[^[:alnum:]_-]/}"
