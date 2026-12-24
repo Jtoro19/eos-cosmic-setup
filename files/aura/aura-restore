@@ -147,13 +147,15 @@ stop_players() {
   kill -KILL "${left[@]}" 2>/dev/null
 }
 
-# start_player <output> <wallpaper>: same options as Aura's build_mpv_options.
+# start_player <output> <wallpaper>: same options as Aura's build_mpv_options,
+# without --background-color=#000000: mpv reads # as a comment and rejects it,
+# and black is its default.
 start_player() {
   local out="$1" wall="$2" opts sock volume
   sock="${out//[^[:alnum:]_-]/}"
   sock="$runtime/aura/mpv_${sock:-all}.sock"
   volume="$(cfg '.volume // 100' 100)"
-  opts="loop-file=inf --msg-level=all=error --image-display-duration=inf --hwdec=$(cfg '.hwdec // "auto-safe"' auto-safe) --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2 --background-color=#000000"
+  opts="loop-file=inf --msg-level=all=error --image-display-duration=inf --hwdec=$(cfg '.hwdec // "auto-safe"' auto-safe) --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2"
   if [[ "$(cfg '.mute != false' true)" == true || "$volume" == 0 ]]; then
     opts+=" --no-audio"
   else
@@ -167,9 +169,10 @@ start_player() {
   esac
   mkdir -p -- "$runtime/aura"
   rm -f -- "$sock"
-  # Errors go to the journal; msg-level hides the status line per frame.
+  # mpv prints errors on stdout: send them to the journal. msg-level hides the
+  # status line per frame.
   "$player_bin" -l background -p -o "$opts --input-ipc-server=$sock" "$out" "$wall" \
-    </dev/null >/dev/null &
+    </dev/null >&2 &
   own[$!]="$out"
 }
 

@@ -35,7 +35,7 @@ cat >"$WORK/bin/$PLAYER" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >>"$WORK/log"
 [[ -e "$WORK/hang" ]] && trap '' TERM
-[[ -e "$WORK/crash" ]] && exit 1
+[[ -e "$WORK/crash" ]] && echo "player diagnostic" && exit 1
 while :; do sleep 0.05; done
 EOF
 chmod +x "$WORK/bin/$PLAYER"
@@ -155,6 +155,7 @@ check_cond "a failed first start is retried, with a limit" wait_for starts_are 6
 sleep 0.6
 check_cond "the limit holds" starts_are 6
 check_cond "a failed player is logged" grep -q 'ended with status 1' "$WORK/err"
+check_cond "the error of the player reaches the journal" grep -q "player diagnostic" "$WORK/err"
 check_cond "giving up is logged" grep -q 'giving up' "$WORK/err"
 rm -f "$WORK/crash"
 output DP-3 connected disabled
@@ -233,11 +234,12 @@ sleep 0.4
 check_cond "different outputs are not duplicates" players_are 2
 "$WORK/bin/$PLAYER" -o x DP-1 "$HOME/Videos/a.mp4" &
 newer=$!
-wait_for players_are 3
 sleep 0.05
 "$WORK/bin/$PLAYER" -o x DP-3 "$HOME/Videos/a.mp4" &
+newest=$!
+sleep 0.5
 check_cond "per-output duplicates leave one player each" wait_for players_are 2
-check_cond "the newer player of each output is kept" kill -0 "$newer"
+check_cond "the newer player of each output is kept" kill -0 "$newer" "$newest"
 stop_all
 
 # The compositor is gone: the supervisor ends instead of lingering.
