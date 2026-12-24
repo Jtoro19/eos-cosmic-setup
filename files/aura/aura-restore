@@ -26,6 +26,7 @@ drm_dir="${AURA_DRM_DIR:-/sys/class/drm}"
 tick="${AURA_TICK:-3}"
 settle="${AURA_SETTLE:-2}"
 kill_wait="${AURA_KILL_WAIT:-1.5}"
+reap_wait="${AURA_REAP_WAIT:-1.5}" # must exceed the 1 s Aura takes to reap
 event_cmd="${AURA_EVENT_CMD:-exec stdbuf -oL udevadm monitor --udev --subsystem-match=drm}"
 
 log() { printf 'aura-restore: %s\n' "$*" >&2; }
@@ -89,26 +90,25 @@ read_outputs() {
   done
 }
 
-# read_players: set players (PIDs of this user's players) and newest. Zombies
+# read_players: set players (PIDs of this user's players), newest first. Zombies
 # do not count: a resident Aura may not reap a dead player for a long time.
 # Neither does "mpvpaper -d", which Aura runs every 5 s to list the outputs.
 read_players() {
-  local pid arg latest=-1
+  local pid arg
   local -a args stat
-  players=() newest=""
-  while read -r pid; do
-    args=()
-    { mapfile -d '' -t args <"/proc/$pid/cmdline"; } 2>/dev/null
-    ((${#args[@]})) || continue
-    for arg in "${args[@]}"; do [[ "$arg" == -d ]] && continue 2; done
-    { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || continue
-    players+=("$pid")
-    read -ra stat <<<"${stat##*) }"
-    # Field 22 of the whole line: start time.
-    if ((stat[19] >= latest)); then
-      latest="${stat[19]}" newest="$pid"
-    fi
-  done < <(pgrep -u "$uid" -r D,R,S,T,t -x "$player_name")
+  mapfile -t players < <(
+    while read -r pid; do
+      args=()
+      { mapfile -d '' -t args <"/proc/$pid/cmdline"; } 2>/dev/null
+      ((${#args[@]})) || continue
+      for arg in "${args[@]}"; do [[ "$arg" == -d ]] && continue 2; done
+      { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || continue
+      read -ra stat <<<"${stat##*) }"
+      # Field 22 of the whole line: start time.
+      printf '%s %s\n' "${stat[19]}" "$pid"
+    done < <(pgrep -u "$uid" -r D,R,S,T,t -x "$player_name") |
+      sort -k1,1nr -k2,2nr | cut -d ' ' -f 2
+  )
 }
 
 # running <pid>: the process exists and is not a zombie.
@@ -153,7 +153,7 @@ start_player() {
   sock="${out//[^[:alnum:]_-]/}"
   sock="$runtime/aura/mpv_${sock:-all}.sock"
   volume="$(cfg '.volume // 100' 100)"
-  opts="loop-file=inf --image-display-duration=inf --hwdec=$(cfg '.hwdec // "auto-safe"' auto-safe) --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2 --background-color=#000000"
+  opts="loop-file=inf --msg-level=all=error --image-display-duration=inf --hwdec=$(cfg '.hwdec // "auto-safe"' auto-safe) --no-config --demuxer-max-bytes=24M --demuxer-readahead-secs=2 --vd-lavc-threads=2 --background-color=#000000"
   if [[ "$(cfg '.mute != false' true)" == true || "$volume" == 0 ]]; then
     opts+=" --no-audio"
   else
@@ -167,9 +167,9 @@ start_player() {
   esac
   mkdir -p -- "$runtime/aura"
   rm -f -- "$sock"
-  # Discard the output: mpv prints a status line per frame.
+  # Errors go to the journal; msg-level hides the status line per frame.
   "$player_bin" -l background -p -o "$opts --input-ipc-server=$sock" "$out" "$wall" \
-    </dev/null >/dev/null 2>&1 &
+    </dev/null >/dev/null &
   own[$!]="$out"
 }
 
@@ -183,6 +183,7 @@ reap_own() {
     running "$pid" && continue
     wait "$pid" 2>/dev/null
     rc=$?
+    log "the player for ${own[$pid]} ended with status $rc"
     ((rc == 0 || rc == 143)) || crashed+=("${own[$pid]}")
     unset "own[$pid]"
   done
@@ -231,7 +232,7 @@ restart_players() {
   # Aura v1.5.0 deletes the IPC socket when it reaps a dead player (checked
   # every second); start after that, so it does not delete the new one.
   if pgrep -u "$uid" -x "$app_name" >/dev/null; then
-    sleep "$kill_wait"
+    sleep "$reap_wait"
   fi
   start_players
 }
@@ -241,14 +242,13 @@ find_duplicates() {
   local pid t
   local -A seen=()
   dups=()
-  [[ -n "$newest" ]] || return 0
-  t="$(target_of "$newest")"
+  ((${#players[@]})) || return 0
+  t="$(target_of "${players[0]}")"
   [[ -n "$t" ]] || return 0
   if [[ "$t" == "*" ]]; then mode="*"; else mode="per-output"; fi
   ((${#players[@]} > 1)) || return 0
   seen["$t"]=1
-  for pid in "${players[@]}"; do
-    [[ "$pid" == "$newest" ]] && continue
+  for pid in "${players[@]:1}"; do
     t="$(target_of "$pid")"
     [[ -n "$t" ]] || continue
     if [[ "$mode" == "*" || "$t" == "*" || -n "${seen[$t]:-}" ]]; then

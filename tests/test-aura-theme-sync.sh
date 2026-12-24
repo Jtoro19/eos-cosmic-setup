@@ -94,6 +94,7 @@ seeded() {
   (
     HOME="$WORK/home2"
     export HOME DRY_RUN=0
+    unset XDG_CONFIG_HOME
     # shellcheck source=lib/common.sh
     source "$REPO_ROOT/lib/common.sh"
     # shellcheck source=modules/20-cosmic-settings.sh
@@ -110,8 +111,7 @@ seeded() {
     mkdir -p "$t"
     for k in button background accent_text gaps; do printf 'mine' >"$t/$k"; done
     module_apply >/dev/null 2>&1
-    [[ "$(cat "$t/button" "$t/background" "$t/accent_text")" == minemineminE ||
-      "$(cat "$t/button" "$t/background" "$t/accent_text")" == mineminemine ]] &&
+    [[ "$(cat "$t/button" "$t/background" "$t/accent_text")" == mineminemine ]] &&
       [[ "$(cat "$t/gaps")" != mine && -f "$t/text_button" ]]
   )
 }

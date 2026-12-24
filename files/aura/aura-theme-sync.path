@@ -2,8 +2,8 @@
 Description=Watch for COSMIC accent color changes
 
 [Path]
-PathChanged=%h/.config/cosmic/com.system76.CosmicTheme.Dark/v2/accent
-PathChanged=%h/.config/cosmic/com.system76.CosmicTheme.Light/v2/accent
+PathChanged=%E/cosmic/com.system76.CosmicTheme.Dark/v2/accent
+PathChanged=%E/cosmic/com.system76.CosmicTheme.Light/v2/accent
 
 [Install]
 WantedBy=default.target

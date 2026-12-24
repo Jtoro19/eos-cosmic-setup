@@ -154,6 +154,7 @@ start_sup
 check_cond "a failed first start is retried, with a limit" wait_for starts_are 6
 sleep 0.6
 check_cond "the limit holds" starts_are 6
+check_cond "a failed player is logged" grep -q 'ended with status 1' "$WORK/err"
 check_cond "giving up is logged" grep -q 'giving up' "$WORK/err"
 rm -f "$WORK/crash"
 output DP-3 connected disabled
@@ -230,6 +231,13 @@ check_cond "own wallpaper, volume and socket for DP-1" grep -qF -- "--volume=40 
 check_cond "the other output falls back to current" grep -qF -- "mpv_DP-3.sock DP-3 $HOME/Videos/a.mp4" "$WORK/log"
 sleep 0.4
 check_cond "different outputs are not duplicates" players_are 2
+"$WORK/bin/$PLAYER" -o x DP-1 "$HOME/Videos/a.mp4" &
+newer=$!
+wait_for players_are 3
+sleep 0.05
+"$WORK/bin/$PLAYER" -o x DP-3 "$HOME/Videos/a.mp4" &
+check_cond "per-output duplicates leave one player each" wait_for players_are 2
+check_cond "the newer player of each output is kept" kill -0 "$newer"
 stop_all
 
 # The compositor is gone: the supervisor ends instead of lingering.
