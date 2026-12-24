@@ -88,10 +88,16 @@ part of this repository; the module never touches `~/Pictures/Wallpapers`.
 3. Stops players with SIGTERM and, after 1.5 s, SIGKILL: a leftover player
    must not end up next to a new one. Duplicates seen on two looks in a row are
    reduced to the newest.
-   Zombies are ignored: a resident Aura may not reap its dead player.
-4. Respects `aura stop`: with no player on two quiet looks in a row, later
+   Zombies (Aura may not reap its dead player) and `mpvpaper -d` (Aura lists
+   the outputs with it every 5 s) are not counted as players.
+4. Starts a player again when one it started crashes, is killed with SIGKILL or
+   fails at startup: up to 5 times, then it logs that it gives up until the
+   outputs change. The count is cleared after about a minute without failures.
+   The exit status of a player that Aura started cannot be read, so its
+   disappearance counts as a stop.
+5. Respects `aura stop` (clean exit or SIGTERM): with no player on two quiet looks in a row, later
    output changes do not start one.
-5. Ends when the compositor socket disappears.
+6. Ends when the compositor socket disappears.
 
 With `.output` set to `*` there is one player for all outputs; otherwise one
 per connected output with `.wallpapers[output]`, falling back to

@@ -79,7 +79,7 @@ read_outputs() {
   connected=()
   for d in "$drm_dir"/card*-*; do
     status="" enabled=""
-    read -r status 2>/dev/null <"$d/status"
+    { read -r status <"$d/status"; } 2>/dev/null
     [[ "$status" == connected ]] || continue
     read -r enabled 2>/dev/null <"$d/enabled"
     name="${d##*/}"
@@ -89,24 +89,39 @@ read_outputs() {
   done
 }
 
-# find_players [pgrep-option]: PIDs of this user's players. Zombies do not
-# count: a resident Aura may not reap a dead player for a long time.
-find_players() { pgrep -u "$uid" -r D,R,S,T,t "$@" -x "$player_name"; }
-
-# read_players: set players.
-read_players() { mapfile -t players < <(find_players); }
+# read_players: set players (PIDs of this user's players) and newest. Zombies
+# do not count: a resident Aura may not reap a dead player for a long time.
+# Neither does "mpvpaper -d", which Aura runs every 5 s to list the outputs.
+read_players() {
+  local pid arg latest=-1
+  local -a args stat
+  players=() newest=""
+  while read -r pid; do
+    args=()
+    { mapfile -d '' -t args <"/proc/$pid/cmdline"; } 2>/dev/null
+    ((${#args[@]})) || continue
+    for arg in "${args[@]}"; do [[ "$arg" == -d ]] && continue 2; done
+    { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || continue
+    players+=("$pid")
+    read -ra stat <<<"${stat##*) }"
+    # Field 22 of the whole line: start time.
+    if ((stat[19] >= latest)); then
+      latest="${stat[19]}" newest="$pid"
+    fi
+  done < <(pgrep -u "$uid" -r D,R,S,T,t -x "$player_name")
+}
 
 # running <pid>: the process exists and is not a zombie.
 running() {
   local stat
-  read -r stat 2>/dev/null <"/proc/$1/stat" || return 1
+  { read -r stat <"/proc/$1/stat"; } 2>/dev/null || return 1
   [[ "${stat##*) }" != [ZX]* ]]
 }
 
 # target_of <pid>: the output argument, second to last on the command line.
 target_of() {
   local -a args=()
-  mapfile -d '' -t args 2>/dev/null <"/proc/$1/cmdline"
+  { mapfile -d '' -t args <"/proc/$1/cmdline"; } 2>/dev/null
   ((${#args[@]} >= 2)) && printf '%s\n' "${args[-2]}"
 }
 
@@ -116,6 +131,8 @@ stop_players() {
   local pid i
   local -a left=("$@") alive=()
   ((${#left[@]})) || return 0
+  # Stopped on purpose: their exit status is not a crash.
+  for pid in "$@"; do unset "own[$pid]"; done
   kill -TERM "${left[@]}" 2>/dev/null
   kill -CONT "${left[@]}" 2>/dev/null
   for ((i = 0; i < 10; i++)); do
@@ -153,6 +170,35 @@ start_player() {
   # Discard the output: mpv prints a status line per frame.
   "$player_bin" -l background -p -o "$opts --input-ipc-server=$sock" "$out" "$wall" \
     </dev/null >/dev/null 2>&1 &
+  own[$!]="$out"
+}
+
+# reap_own: collect the players started here that ended; set crashed to the
+# outputs whose player failed. A clean exit or SIGTERM is a stop (aura stop,
+# or Aura replacing the player); anything else is a crash.
+reap_own() {
+  local pid rc
+  crashed=()
+  for pid in "${!own[@]}"; do
+    running "$pid" && continue
+    wait "$pid" 2>/dev/null
+    rc=$?
+    ((rc == 0 || rc == 143)) || crashed+=("${own[$pid]}")
+    unset "own[$pid]"
+  done
+}
+
+# uncovered <output...>: true when no player shows one of these outputs.
+uncovered() {
+  local out pid t
+  for out in "$@"; do
+    for pid in "${players[@]}"; do
+      t="$(target_of "$pid")"
+      [[ "$out" == "*" || "$t" == "*" || "$t" == "$out" ]] && continue 2
+    done
+    return 0
+  done
+  return 1
 }
 
 # start_players: one player for all outputs, or one per connected output when
@@ -176,10 +222,12 @@ start_players() {
   done
 }
 
+# restart_players <reason>
 restart_players() {
   read_players
-  log "outputs changed (${signature% }), restarting the wallpaper"
+  log "$1, restarting the wallpaper"
   stop_players "${players[@]}"
+  own=()
   # Aura v1.5.0 deletes the IPC socket when it reaps a dead player (checked
   # every second); start after that, so it does not delete the new one.
   if pgrep -u "$uid" -x "$app_name" >/dev/null; then
@@ -190,10 +238,10 @@ restart_players() {
 
 # find_duplicates: set dups (players to stop); the newest player wins.
 find_duplicates() {
-  local newest pid t
+  local pid t
   local -A seen=()
   dups=()
-  newest="$(find_players -n)" || return 0
+  [[ -n "$newest" ]] || return 0
   t="$(target_of "$newest")"
   [[ -n "$t" ]] || return 0
   if [[ "$t" == "*" ]]; then mode="*"; else mode="per-output"; fi
@@ -230,6 +278,10 @@ if ! wayland_ready; then
   exit 1
 fi
 
+declare -A own=() # players started here: PID -> output
+crashed=()
+max_crashes=5
+
 mode="*"
 [[ "$(cfg '.output // "*"' '*')" == "*" ]] || mode="per-output"
 read_outputs
@@ -239,6 +291,7 @@ read_players
 ((${#players[@]})) || start_players
 
 wanted=1 dirty=0 absent=0 last_dups="" changed_at=0
+crashes=0 steady=0
 exec 3< <(eval "$event_cmd" 2>/dev/null)
 events=1
 
@@ -267,18 +320,29 @@ while wayland_ready; do
     ((${#connected[@]})) || continue
     # Let the compositor finish; a burst of events causes one restart.
     awk -v a="$changed_at" -v b="$EPOCHREALTIME" -v s="$settle" 'BEGIN { exit !(b - a >= s) }' || continue
-    dirty=0 absent=0 last_dups=""
-    ((wanted)) && restart_players
+    dirty=0 absent=0 last_dups="" crashes=0
+    ((wanted)) && restart_players "outputs changed (${signature% })"
     continue
   fi
 
   read_players
+  reap_own
+  if ((${#crashed[@]})) && uncovered "${crashed[@]}"; then
+    steady=0
+    if ((++crashes <= max_crashes)); then
+      restart_players "the player failed ($crashes/$max_crashes)"
+      continue
+    fi
+    log "the player keeps failing, giving up until the outputs change"
+  fi
   if ((${#players[@]} == 0)); then
-    # Two quiet ticks without a player: stopped on purpose (aura stop).
-    ((++absent >= 2)) && wanted=0
+    # Two quiet ticks without a player: stopped on purpose (aura stop),
+    # unless it is only missing because it kept failing.
+    ((++absent >= 2 && crashes <= max_crashes)) && wanted=0
     continue
   fi
   wanted=1 absent=0
+  ((++steady >= 20)) && crashes=0
   find_duplicates
   # Aura overlaps players for a moment when it switches: act on the second look.
   if ((${#dups[@]})) && [[ "${dups[*]}" == "$last_dups" ]]; then

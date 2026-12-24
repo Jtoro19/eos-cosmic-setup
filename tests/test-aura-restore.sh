@@ -29,12 +29,13 @@ check_cond() { # check_cond <description> <command...>
 }
 
 # Fake player: logs its arguments and stays alive. With $WORK/hang it ignores
-# SIGTERM, like a player stuck without an output.
+# SIGTERM, like a player stuck without an output; with $WORK/crash it fails.
 mkdir -p "$WORK/bin" "$WORK/run" "$WORK/drm/card1-DP-1" "$WORK/drm/card1-DP-3"
 cat >"$WORK/bin/$PLAYER" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >>"$WORK/log"
 [[ -e "$WORK/hang" ]] && trap '' TERM
+[[ -e "$WORK/crash" ]] && exit 1
 while :; do sleep 0.05; done
 EOF
 chmod +x "$WORK/bin/$PLAYER"
@@ -120,6 +121,59 @@ output DP-3 connected enabled
 sleep 0.6
 check_cond "a manual stop is respected after an output change" starts_are "$n"
 stop_all
+
+# Only a clean exit or SIGTERM is a stop. A crashed player comes back.
+start_sup
+wait_for starts_are 1
+sleep 0.3
+pkill -KILL -x "$PLAYER"
+check_cond "a crashed player is started again" wait_for starts_are 2
+sleep 0.3
+pkill -TERM -x "$PLAYER"
+sleep 0.6
+check_cond "a terminated player stays stopped" starts_are 2
+stop_all
+
+# Aura runs "mpvpaper -d" every few seconds to list the outputs: not a player.
+"$WORK/bin/$PLAYER" -d "" &
+probe=$!
+wait_for starts_are 1
+start_sup
+check_cond "an output query does not stop the first start" wait_for starts_are 2
+sleep 0.3
+pkill -KILL -f "bin/$PLAYER -l"
+check_cond "an output query does not hide a crash" wait_for starts_are 3
+sleep 0.5
+check_cond "an output query is never stopped" kill -0 "$probe"
+stop_all
+
+# A player that always fails is retried a few times, and again when the
+# outputs change.
+: >"$WORK/crash"
+start_sup
+check_cond "a failed first start is retried, with a limit" wait_for starts_are 6
+sleep 0.6
+check_cond "the limit holds" starts_are 6
+check_cond "giving up is logged" grep -q 'giving up' "$WORK/err"
+rm -f "$WORK/crash"
+output DP-3 connected disabled
+check_cond "an output change tries again after giving up" wait_for starts_are 7
+output DP-3 connected enabled
+wait_for starts_are 8
+stop_all
+
+# Per-output: one crashed player comes back while the other keeps running.
+output DP-1 connected enabled
+config '{"current":"'"$HOME"'/Videos/a.mp4","output":"DP-1"}'
+start_sup
+wait_for players_are 2
+sleep 0.3
+pkill -KILL -n -x "$PLAYER"
+sleep 0.5
+check_cond "a crash on one output is recovered" wait_for players_are 2
+stop_all
+output DP-1 disconnected disabled
+config '{"current":"'"$HOME"'/Videos/a.mp4","output":"*","mute":true}'
 
 # The player dies together with the output: it comes back.
 start_sup
