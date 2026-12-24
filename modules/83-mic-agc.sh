@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# modules/83-mic-agc.sh: stop browsers and Electron apps from moving the microphone volume.
+# modules/83-mic-agc.sh: only volume controls may move the microphone volume.
 
 # shellcheck disable=SC2034  # metadata is read by install.sh
 MODULE_NAME="mic-agc"
 # shellcheck disable=SC2034
-MODULE_DESC="Microphone: block automatic gain control from browsers and Electron apps (PipeWire rule)"
+MODULE_DESC="Microphone: block automatic gain control from every app (PipeWire rule)"
 # shellcheck disable=SC2034
 MODULE_OPTIN=0
 # shellcheck disable=SC2034
@@ -28,13 +28,13 @@ module_apply() {
   fi
   install_file "$REPO_ROOT/files/mic-agc/$_MIC_AGC_RULE" "$dir/$_MIC_AGC_RULE" 0644 || return 1
 
-  # Reloading the audio stack is only needed when the rule changed, and only
+  # pulse.rules are read only by pipewire-pulse. Restarting just that keeps
+  # the COSMIC sound applet connected to PipeWire. It is only needed when the rule changed, and only
   # when a user PipeWire is running (not on a fresh install before login).
   if ((CHANGES > before)); then
     if systemctl --user is-active --quiet pipewire-pulse.socket pipewire-pulse.service 2>/dev/null; then
-      run systemctl --user restart pipewire pipewire-pulse wireplumber
-      log_warn "audio stack restarted: restart apps that were using audio"
-      log_warn "if the COSMIC sound applet shows 'No device selected', run: RESYNC_DELAY=0 ~/.local/bin/cosmic-audio-resync"
+      run systemctl --user restart pipewire-pulse.service
+      log_warn "pipewire-pulse restarted: restart apps that were using audio"
     else
       log_info "PipeWire is not running; the rule applies at next login"
     fi
