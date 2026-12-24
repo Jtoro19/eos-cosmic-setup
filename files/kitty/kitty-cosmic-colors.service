@@ -1,5 +1,7 @@
 [Unit]
 Description=Set kitty selection color from the COSMIC accent color
+# Quick wallpaper changes must not trip the start limit and stop the path unit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

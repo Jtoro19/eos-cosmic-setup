@@ -385,6 +385,16 @@ ensure_user_unit_enabled() {
   run systemctl --user enable --now "$unit"
 }
 
+# ensure_user_unit_not_failed <unit>: start a user unit that systemd gave up on
+# (for example a path unit whose service hit the start limit).
+ensure_user_unit_not_failed() {
+  local unit="$1"
+  systemctl --user is-failed --quiet "$unit" >/dev/null 2>&1 || return 0
+  log_change "restart failed user unit: $unit"
+  run systemctl --user reset-failed "$unit"
+  run systemctl --user start "$unit"
+}
+
 # system_unit_exists <unit>: true when systemd knows the unit file.
 system_unit_exists() {
   [[ -n "$(systemctl list-unit-files --no-legend -- "$1" 2>/dev/null)" ]]

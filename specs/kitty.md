@@ -33,7 +33,9 @@ and is not shipped.
 - `~/.config/cosmic-mimeapps.list`: `x-scheme-handler/terminal` and
   `application/x-terminal-emulator` set to `kitty.desktop` under
   `[Default Applications]`; other entries are preserved.
-- Unit enabled: `kitty-cosmic-colors.path` (user).
+- Unit enabled: `kitty-cosmic-colors.path` (user). The service has no start
+  limit: switching wallpapers quickly used to hit it and stop the path unit
+  for the rest of the session. A failed path unit is started again.
 
 ## Hardware detection
 

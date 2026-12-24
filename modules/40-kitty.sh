@@ -50,6 +50,7 @@ module_apply() {
     run systemctl --user daemon-reload
   fi
   ensure_user_unit_enabled kitty-cosmic-colors.path
+  ensure_user_unit_not_failed kitty-cosmic-colors.path
   if ((f)); then
     # Regenerate the (not shipped) cosmic-colors.conf.
     run "$bin"
